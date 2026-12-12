@@ -26,12 +26,14 @@ if [[ $CI_MODE == 1 ]]; then
   python3 scripts/public-scan.py --history || fail=1
 else
   [[ -s "$DENYLIST" ]] || { echo "check: private denylist missing or empty at $DENYLIST - push blocked" >&2; exit 2; }
-  python3 scripts/public-scan.py --history --denylist "$DENYLIST" || fail=1
-  untracked=$(git ls-files --others --exclude-standard)
-  if [[ -n "$untracked" ]]; then
+  # PUBLIC_SCAN_ARGS comes from the pre-push hook: --ref/--rev for this push. Git ref names and SHAs hold no spaces.
+  # shellcheck disable=SC2086
+  python3 scripts/public-scan.py --history --denylist "$DENYLIST" ${PUBLIC_SCAN_ARGS:-} || fail=1
+  untracked=()
+  while IFS= read -r -d '' f; do untracked+=("$f"); done < <(git ls-files -z --others --exclude-standard)
+  if (( ${#untracked[@]} )); then
     echo "untracked files (not pushed, scanned anyway):"
-    # shellcheck disable=SC2086
-    python3 scripts/public-scan.py --denylist "$DENYLIST" $untracked || fail=1
+    python3 scripts/public-scan.py --denylist "$DENYLIST" "${untracked[@]}" || fail=1
   fi
 fi
 
@@ -39,6 +41,11 @@ step "JSON valid"
 while IFS= read -r f; do
   python3 -m json.tool "$f" >/dev/null 2>&1 || { echo "invalid JSON: $f"; fail=1; }
 done < <(git ls-files '*.json')
+
+if [[ -z "${GATE_TEST:-}" ]]; then
+  step "gate regression tests"
+  bash scripts/test-gate.sh || fail=1
+fi
 
 step "markdown links"
 python3 scripts/check-links.py || fail=1

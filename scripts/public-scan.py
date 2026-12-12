@@ -2,10 +2,14 @@
 """Public-safety scan. Fails on anything that must not be published.
 
 Usage:
-  public-scan.py [--history] [--denylist PATH] [FILE ...]
+  public-scan.py [--history] [--denylist PATH] [--rev SHA ...] [--ref NAME ...] [FILE ...]
 
   FILE ...     files to scan (default: every tracked file)
-  --history    also scan every commit on every ref: added lines, messages, author and committer e-mails
+  --history    also scan everything Git would publish: every blob in every commit tree on every ref
+               (merges and later-deleted content included), every path, commit and tag metadata
+               (names, e-mails, messages) and ref names
+  --rev SHA    extra objects to include in the history scan (the pre-push hook passes outgoing SHAs)
+  --ref NAME   extra ref names to check (the pre-push hook passes destination refs)
   --denylist   private list of names, one per line, case-insensitive (never stored in this repo)
 
 Output is "where: rule". Matched values are never printed, so CI logs stay safe.
@@ -23,25 +27,30 @@ RULES = [
     ("email", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")),
     ("ipv4", re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")),
     ("webhook-url", re.compile(r"/webhook(?:-test)?/|hooks\.slack\.com|discord(?:app)?\.com/api/webhooks|api\.telegram\.org/bot", re.I)),
-    ("google-doc-id", re.compile(r"docs\.google\.com/(?:spreadsheets|document|presentation|forms)/d/|drive\.google\.com/(?:file/d|drive/folders)/", re.I)),
+    ("google-doc-id", re.compile(r"/(?:spreadsheets|document|presentation|forms|file)/d/[A-Za-z0-9_-]{10,}|/folders/[A-Za-z0-9_-]{15,}", re.I)),
     ("uuid", re.compile(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")),
     ("hex32-id", re.compile(r"(?<![0-9a-fA-F])[0-9a-f]{32}(?![0-9a-fA-F])")),
     ("n8n-id", re.compile(r'"(?:id|workflowId|versionId|webhookId)"\s*:\s*"(?!<)[A-Za-z0-9_-]{10,}"')),
     ("n8n-host", re.compile(r"\.n8n\.cloud\b|app\.n8n\.io/workflow", re.I)),
     ("home-path", re.compile(r"/Users/[^/\s]+/|/home/[^/\s]+/|C:\\Users\\", re.I)),
     ("secret-assignment", re.compile(r"(?:api[_-]?key|token|secret|password|bearer)\s*[:=]\s*[\"'](?!<)[^\"'\s]{8,}", re.I)),
+    ("long-id", re.compile(r"(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{40,}(?![A-Za-z0-9_-])")),
 ]
 
 ALLOW = {
     "email": re.compile(r"@users\.noreply\.github\.com|noreply@anthropic\.com|@example\.(?:com|org)|git@github\.com", re.I),
     "ipv4": re.compile(r"\b(?:127\.0\.0\.1|0\.0\.0\.0)\b"),
+    # SHA-256 digests (pinned checksums, Git SHA-256 object IDs). Secrets in hex are gitleaks' job.
+    "long-id": re.compile(r"^[0-9a-f]{64}$"),
 }
 
-AUTHOR_OK = re.compile(r"@users\.noreply\.github\.com$|^noreply@anthropic\.com$|^noreply@github\.com$")
+NOREPLY = re.compile(r"@users\.noreply\.github\.com$|^noreply@anthropic\.com$|^noreply@github\.com$")
+ZERO = re.compile(r"^0+$")
 
 
-def git(*args):
-    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+def git(*args, inp=None, binary=False):
+    r = subprocess.run(["git", *args], input=inp, capture_output=True, text=not binary, check=True)
+    return r.stdout
 
 
 def load_denylist(path):
@@ -55,95 +64,134 @@ def load_denylist(path):
     return entries
 
 
-def check_line(text, deny):
+def check_text(text, deny, rules=True):
+    """Rule names and denylist entry numbers that match. Never the matched value."""
     hits = []
-    for name, rx in RULES:
-        for m in rx.finditer(text):
-            allow = ALLOW.get(name)
-            if allow and allow.search(m.group(0)):
-                continue
-            hits.append(name)
-            break
+    if rules:
+        for name, rx in RULES:
+            for m in rx.finditer(text):
+                allow = ALLOW.get(name)
+                if allow and allow.search(m.group(0)):
+                    continue
+                hits.append(name)
+                break
     low = text.casefold()
-    for i, entry in enumerate(deny, 1):
-        if entry in low:
-            hits.append(f"denylist entry #{i}")
+    hits += [f"denylist entry #{i}" for i, e in enumerate(deny, 1) if e in low]
     return hits
+
+
+def scan_lines(where, data, deny, out, rules=True):
+    if b"\0" in data[:8192]:
+        print(f"note: {where} is binary - open it and check it by hand", file=sys.stderr)
+        return
+    for n, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
+        for rule in check_text(line, deny, rules):
+            out.append(f"{where}:{n}: {rule}")
 
 
 def scan_files(files, deny, out):
     for f in files:
-        if f == SELF:
-            continue
-        p = Path(f)
-        if not p.is_file():
-            continue
-        data = p.read_bytes()
-        if b"\0" in data[:8192]:
-            print(f"note: {f} is binary - open it and check it by hand", file=sys.stderr)
-            continue
-        for n, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
-            for rule in check_line(line, deny):
-                out.append(f"{f}:{n}: {rule}")
-        for rule in check_line(f, deny):
+        for rule in check_text(f, deny):
             out.append(f"{f}: file name: {rule}")
+        p = Path(f)
+        if p.is_file():
+            # The scanner's own source holds rule literals: public rules skip it, the denylist never does.
+            scan_lines(f, p.read_bytes(), deny, out, rules=(f != SELF))
 
 
-def scan_history(deny, out):
-    try:
-        log = git("log", "--all", "-p", "--no-color", "--no-ext-diff",
-                  "--format=@@COMMIT %h%n@@AUTHOR %ae%n@@COMMITTER %ce%n@@MSG%n%B%n@@END")
-    except subprocess.CalledProcessError:
-        return
-    for ref in git("for-each-ref", "--format=%(refname:short)").splitlines():
-        for rule in check_line(ref, deny):
+def check_identity(where, name, email, deny, out):
+    for rule in check_text(name, deny):
+        out.append(f"{where} name: {rule}")
+    if not NOREPLY.search(email.strip().strip("<>")):
+        out.append(f"{where} e-mail is not a noreply address")
+
+
+def scan_history(deny, out, revs, refs):
+    roots = ["--all", *revs]
+    # Ref names: every local ref plus the destination refs of this push.
+    for ref in git("for-each-ref", "--format=%(refname)").splitlines() + refs:
+        for rule in check_text(ref, deny):
             out.append(f"ref {ref}: {rule}")
-    commit, path, in_msg = "?", "", False
-    for line in log.splitlines():
-        if line.startswith("@@COMMIT "):
-            commit, path, in_msg = line.split()[1], "", False
+    # Commit metadata: author and committer names and e-mails, messages.
+    log = git("log", *roots, "--format=%H%x00%an%x00%ae%x00%cn%x00%ce%x00%B%x1e")
+    for rec in log.split("\x1e"):
+        rec = rec.strip("\n")
+        if not rec:
             continue
-        if line.startswith("@@AUTHOR ") or line.startswith("@@COMMITTER "):
-            who, addr = line.split(" ", 1)
-            if not AUTHOR_OK.search(addr.strip()):
-                out.append(f"commit {commit}: {who[2:].lower()} e-mail is not a noreply address")
-            continue
-        if line == "@@MSG":
-            in_msg = True
-            continue
-        if line == "@@END":
-            in_msg = False
-            continue
-        if in_msg:
-            for rule in check_line(line, deny):
-                out.append(f"commit {commit} message: {rule}")
-            continue
-        if line.startswith("diff --git "):
-            path = line.split(" b/", 1)[-1]
-            for rule in check_line(path, deny):
-                out.append(f"commit {commit} path {path}: {rule}")
-            continue
-        if line.startswith("+") and not line.startswith("+++") and path != SELF:
-            for rule in check_line(line[1:], deny):
-                out.append(f"commit {commit} {path}: {rule}")
+        h, an, ae, cn, ce, body = rec.split("\x00", 5)
+        c = f"commit {h[:7]}"
+        check_identity(f"{c} author", an, ae, deny, out)
+        check_identity(f"{c} committer", cn, ce, deny, out)
+        for line in body.splitlines():
+            for rule in check_text(line, deny):
+                out.append(f"{c} message: {rule}")
+    # Annotated tags: every tag object on a ref or in the outgoing set.
+    tag_ids = git("for-each-ref", "--format=%(objecttype) %(objectname)", "refs/tags").split("\n")
+    tags = {ln.split()[1] for ln in tag_ids if ln.startswith("tag ")}
+    for rev in revs:
+        if git("cat-file", "-t", rev).strip() == "tag":
+            tags.add(rev)
+    for t in tags:
+        raw = git("cat-file", "tag", t)
+        head, _, msg = raw.partition("\n\n")
+        for line in head.splitlines():
+            if line.startswith("tagger "):
+                m = re.match(r"tagger (.*) <([^>]*)>", line)
+                if m:
+                    check_identity(f"tag {t[:7]} tagger", m.group(1), m.group(2), deny, out)
+            elif line.startswith("tag "):
+                for rule in check_text(line[4:], deny):
+                    out.append(f"tag {t[:7]} name: {rule}")
+        for line in msg.splitlines():
+            for rule in check_text(line, deny):
+                out.append(f"tag {t[:7]} message: {rule}")
+    # Every object reachable from any root: paths and blob contents. Covers merges and content
+    # deleted later, because each commit's full tree is walked, not its diff.
+    objs = git("rev-list", "--objects", "--no-object-names", *roots).split()
+    named = git("rev-list", "--objects", *roots)
+    paths = {}
+    for line in named.splitlines():
+        sha, _, path = line.partition(" ")
+        if path:
+            paths.setdefault(sha, path)
+            for rule in check_text(path, deny):
+                out.append(f"history path {path}: {rule}")
+    kinds = git("cat-file", "--batch-check=%(objectname) %(objecttype)", inp="\n".join(objs) + "\n")
+    blobs = [ln.split()[0] for ln in kinds.splitlines() if ln.endswith(" blob")]
+    if not blobs:
+        return
+    raw = git("cat-file", "--batch", inp=("\n".join(blobs) + "\n").encode(), binary=True)
+    pos = 0
+    while pos < len(raw):
+        nl = raw.index(b"\n", pos)
+        sha, _, size = raw[pos:nl].decode().split()
+        start = nl + 1
+        data = raw[start:start + int(size)]
+        pos = start + int(size) + 1
+        path = paths.get(sha, "?")
+        scan_lines(f"history blob {sha[:7]} ({path})", data, deny, out, rules=(path != SELF))
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--history", action="store_true")
     ap.add_argument("--denylist")
+    ap.add_argument("--rev", action="append", default=[])
+    ap.add_argument("--ref", action="append", default=[])
     ap.add_argument("files", nargs="*")
     a = ap.parse_args()
     deny = load_denylist(a.denylist) if a.denylist else []
-    files = a.files or git("ls-files").splitlines()
+    revs = [r for r in a.rev if r and not ZERO.match(r)]
+    files = a.files or [f for f in git("ls-files", "-z").split("\0") if f]
     out = []
     scan_files(files, deny, out)
-    if a.history:
-        scan_history(deny, out)
-    for line in dict.fromkeys(out):
+    if a.history or revs or a.ref:
+        scan_history(deny, out, revs, a.ref)
+    found = list(dict.fromkeys(out))
+    for line in found:
         print(line)
-    if out:
-        print(f"public-scan: {len(set(out))} finding(s). Values are not printed; open the place shown.", file=sys.stderr)
+    if found:
+        print(f"public-scan: {len(found)} finding(s). Values are not printed; open the place shown.", file=sys.stderr)
         return 1
     print(f"public-scan: clean ({len(files)} files{', history' if a.history else ''}{', denylist' if deny else ''})")
     return 0

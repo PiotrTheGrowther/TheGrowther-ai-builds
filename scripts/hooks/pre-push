@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
 # Publish gate: nothing leaves this laptop unless scripts/check.sh passes.
+# Git passes one line per ref being pushed: <local ref> <local sha> <remote ref> <remote sha>.
+# Destination ref names and the exact outgoing objects are scanned too, not only local refs.
 # Install once per clone: git config core.hooksPath scripts/hooks
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-if ! scripts/check.sh; then
+args=()
+while read -r lref lsha rref _rsha; do
+  [[ -z "${lref:-}" ]] && continue
+  args+=(--ref "$rref" --ref "$lref")
+  [[ "$lsha" =~ ^0+$ ]] || args+=(--rev "$lsha")
+done
+if ! PUBLIC_SCAN_ARGS="${args[*]:-}" scripts/check.sh; then
   echo "pre-push: blocked. Fix what check.sh reports. Do not use --no-verify." >&2
   exit 1
 fi

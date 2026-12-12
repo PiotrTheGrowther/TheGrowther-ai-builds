@@ -17,11 +17,27 @@ NODE_KEYS = ["name", "type", "typeVersion", "position", "parameters", "disabled"
 SETTINGS_KEYS = ["executionOrder"]
 ID_PARAM = re.compile(r"(?:^|_)(?:id|ids)$|Id$|^(?:documentId|databaseId|sheetId|spreadsheetId|calendarId|channelId|chatId|folderId|baseId|tableId|pageId|blockId|workflowId)$", re.I)
 URL_PARAM = re.compile(r"^(?:url|endpoint|baseUrl|webhookUrl)$", re.I)
-READ_BY_HAND = re.compile(r"jsCode|pythonCode|functionCode|prompt|systemMessage|text|messages|jsonBody|body|html|subject|query", re.I)
+# Public API hosts whose URLs may stay as they are, if the path holds no ID-like segment.
+PUBLIC_HOSTS = {"api.notion.com", "api.openai.com", "api.anthropic.com", "openrouter.ai",
+                "generativelanguage.googleapis.com", "api.elevenlabs.io", "slack.com"}
+ID_SEGMENT = re.compile(r"[A-Za-z0-9_-]{16,}|\d{6,}")
+READ_BY_HAND = re.compile(r"jsCode|pythonCode|functionCode|prompt|systemMessage|text|messages|jsonBody|body|html|subject|query|url|endpoint|baseUrl|webhookUrl", re.I)
 
 
 def placeholder(label):
     return f"<{re.sub(r'[^A-Z0-9]+', '_', label.upper()).strip('_')}>"
+
+
+def clean_url(v):
+    """Keep a URL only if it is a known public API with no ID-like path; else a placeholder.
+    Expressions (=...) are kept and listed for reading by hand."""
+    m = re.match(r"^(=?)(https?://)([^/?#]+)(.*)$", v)
+    if not m:
+        return v
+    host, rest = m.group(3).lower(), re.sub(r"\{\{.*?\}\}", "", m.group(4))
+    if host in PUBLIC_HOSTS and not ID_SEGMENT.search(rest):
+        return v
+    return m.group(1) + "<URL>"
 
 
 def clean_rl(value, key):
@@ -39,8 +55,8 @@ def clean_params(obj, node_type, key=""):
                 continue
             if isinstance(v, str) and v and not v.startswith("={{") and ID_PARAM.search(k):
                 out[k] = placeholder(f"{k}")
-            elif isinstance(v, str) and URL_PARAM.match(k) and re.match(r"https?://", v):
-                out[k] = re.sub(r"^(https?://)[^/]+", r"\1<HOST>", v)
+            elif isinstance(v, str) and URL_PARAM.match(k):
+                out[k] = clean_url(v)
             elif k == "path" and "webhook" in node_type.lower():
                 out[k] = "<WEBHOOK_PATH>"
             else:
