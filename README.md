@@ -1,0 +1,20 @@
+# TheGrowther - AI builds
+
+Systems I build with AI agents for marketing and operations work. Each folder is one case: the problem, how the system works, the stack, the result, and what I would change.
+
+I'm Piotr Wojciechowski: 15+ years in AdTech, programmatic and performance marketing. I now build with Claude Code, Codex and n8n.
+
+## Cases
+
+| Case | What it is | Type |
+|---|---|---|
+
+## How this repo is built
+
+This repo runs the same process I use for client work, in public:
+
+- Every change is a branch and a pull request, reviewed by a second AI model (Codex) before merge.
+- A local publish gate blocks any push that carries secrets, IDs or private names. CI runs the same checks again.
+- Every case folder has an agent card (`AGENTS.md`), so any coding agent can pick up the case in seconds.
+
+The flow on one page: [docs/process.md](docs/process.md).
