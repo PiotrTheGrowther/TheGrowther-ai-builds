@@ -37,6 +37,7 @@ Public repo = anything pushed is published: branches, PRs and CI logs included. 
 
 - Only Piotr merges. Before merging he checks: last Codex comment SHA = PR head SHA, CI green.
 - `main` protection: pull request required, required check `ci`, branch up to date before merge, no force push, no deletion, rules apply to admins too.
+- **Rebase and merge only.** Squash and merge commits are written by GitHub with the merger's account e-mail, which the gate blocks forever after. Same for the "Update branch" button: rebase locally and push instead.
 
 ## Agent cards
 

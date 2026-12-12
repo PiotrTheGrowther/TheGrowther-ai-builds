@@ -33,9 +33,12 @@ def clean_url(v):
     {{ expressions }} are kept; URL fields are also listed for reading by hand."""
     m = re.match(r"^(=?)(https?://)([^/?#{}'\"]+)([^?#]*)(\?[^#]*)?$", v)
     if not m:
-        # Expressions that build a URL from literals ("={{ 'https://...' + $json.x }}") cannot be
-        # cleaned piece by piece: the whole value goes.
-        return ("=<URL>" if v.startswith("=") else "<URL>") if "://" in v else v
+        # Anything else is kept only if it is a pure reference with no literal text, like
+        # "={{ $json.url }}". Expressions with literals ("={{ $json.base + '/x?id=C0..' }}") and
+        # plain non-URL strings cannot be cleaned piece by piece: the whole value goes.
+        if re.fullmatch(r"=\{\{\s*\$[A-Za-z0-9_.$\[\]()]*\s*\}\}", v.strip()):
+            return v
+        return "=<URL>" if v.startswith("=") else ("<URL>" if v else v)
     eq, scheme, host, path, query = m.group(1), m.group(2), m.group(3).lower(), m.group(4), m.group(5)
     if host not in PUBLIC_HOSTS:
         return eq + "<URL>"

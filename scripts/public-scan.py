@@ -40,8 +40,9 @@ RULES = [
 ALLOW = {
     "email": re.compile(r"@users\.noreply\.github\.com|noreply@anthropic\.com|@example\.(?:com|org)|git@github\.com", re.I),
     "ipv4": re.compile(r"\b(?:127\.0\.0\.1|0\.0\.0\.0)\b"),
-    # SHA-256 digests (pinned checksums, Git SHA-256 object IDs). Secrets in hex are gitleaks' job.
-    "long-id": re.compile(r"^[0-9a-f]{64}$"),
+    # Git commit SHAs (revert messages, PR links) and SHA-256 digests (pinned checksums).
+    # Secrets in hex are gitleaks' job.
+    "long-id": re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$"),
 }
 
 NOREPLY = re.compile(r"@users\.noreply\.github\.com$|^noreply@anthropic\.com$|^noreply@github\.com$")
