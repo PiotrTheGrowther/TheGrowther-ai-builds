@@ -11,7 +11,7 @@ NR="1+bot@users.noreply.github.com"
 pass=0; failn=0
 # Leak fixtures are assembled at runtime so this file itself passes the public scan.
 AT="@"; MAIL="a${AT}gmail.com"; PMAIL="me${AT}private.io"
-DOCID="1AbCdEfGhIjKlMn""OpQrStUvWxYz0123456789"
+DOCID="1AbCdEfGhIjKlMn""OpQrStUvWxYz0123456789"; CHAN="C012AB""3CDEF"
 
 fresh() {
   rm -rf "$T/r" "$T/remote.git"
@@ -59,6 +59,22 @@ python3 scripts/export-workflow.py in.json out.json >/dev/null 2>&1
 blocked "sheet ID survives in export" grep -q "1AbCdEfGh" out.json
 echo "{\"url\":\"https://<HOST>/spreadsheets/d/${DOCID}/edit\"}" > h.json
 blocked "doc ID without Google host" python3 scripts/public-scan.py h.json
+
+fresh; cat > in2.json <<J
+{"name":"w","nodes":[{"name":"Slack","type":"n8n-nodes-base.httpRequest","typeVersion":4,"position":[0,0],
+"parameters":{"url":"https://slack.com/api/conversations.history?channel=${CHAN}"}},
+{"name":"Notion","type":"n8n-nodes-base.httpRequest","typeVersion":4,"position":[0,0],
+"parameters":{"url":"https://api.notion.com/v1/pages/${CHAN}x"}}],"connections":{}}
+J
+python3 scripts/export-workflow.py in2.json out2.json >/dev/null 2>&1
+blocked "short resource ID survives on a public API URL" grep -q "${CHAN}" out2.json
+allowed "public API shape kept" grep -q "api.notion.com/v1/pages/<ID>" out2.json
+fresh; cp README.md acmeclientx.md; git add -A; git commit -qm add; git rm -q acmeclientx.md; git commit -qm rm
+blocked "private file name on a reused blob, removed later" push main
+fresh; git tag -a inner -m "note acmeclientx"; git tag -a outer inner -m "release" 2>/dev/null; git tag -d inner >/dev/null
+blocked "nested annotated tag" push outer
+fresh; echo "contact $MAIL" > public-scan.py; git add public-scan.py; git commit -qm f
+blocked "scanner exemption only at its own path" push main
 
 echo "gate tests: $pass passed, $failn failed"
 [[ $failn == 0 ]]

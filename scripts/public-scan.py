@@ -125,17 +125,33 @@ def scan_history(deny, out, revs, refs):
         for line in body.splitlines():
             for rule in check_text(line, deny):
                 out.append(f"{c} message: {rule}")
-    # Annotated tags: every tag object on a ref or in the outgoing set.
-    tag_ids = git("for-each-ref", "--format=%(objecttype) %(objectname)", "refs/tags").split("\n")
-    tags = {ln.split()[1] for ln in tag_ids if ln.startswith("tag ")}
-    for rev in revs:
-        if git("cat-file", "-t", rev).strip() == "tag":
-            tags.add(rev)
-    for t in tags:
+    # Every reachable object: rev-list lists commits, trees, blobs and the tag objects refs point at.
+    objs = git("rev-list", "--objects", "--no-object-names", *roots).split()
+    kinds = {}
+    if objs:
+        for ln in git("cat-file", "--batch-check=%(objectname) %(objecttype)", inp="\n".join(objs) + "\n").splitlines():
+            sha, _, kind = ln.partition(" ")
+            kinds[sha] = kind
+    # Annotated tags: every tag object on a ref, in the outgoing set or reachable, and every tag
+    # those tags point at (nested tags survive even after their own ref is deleted).
+    pending = [s for s, k in kinds.items() if k == "tag"]
+    pending += [ln.split()[1] for ln in git("for-each-ref", "--format=%(objecttype) %(objectname)").splitlines() if ln.startswith("tag ")]
+    pending += [r for r in revs if git("cat-file", "-t", r).strip() == "tag"]
+    seen_tags = set()
+    while pending:
+        t = pending.pop()
+        if t in seen_tags:
+            continue
+        seen_tags.add(t)
         raw = git("cat-file", "tag", t)
         head, _, msg = raw.partition("\n\n")
+        target, ttype = None, None
         for line in head.splitlines():
-            if line.startswith("tagger "):
+            if line.startswith("object "):
+                target = line.split()[1]
+            elif line.startswith("type "):
+                ttype = line.split()[1]
+            elif line.startswith("tagger "):
                 m = re.match(r"tagger (.*) <([^>]*)>", line)
                 if m:
                     check_identity(f"tag {t[:7]} tagger", m.group(1), m.group(2), deny, out)
@@ -145,19 +161,29 @@ def scan_history(deny, out, revs, refs):
         for line in msg.splitlines():
             for rule in check_text(line, deny):
                 out.append(f"tag {t[:7]} message: {rule}")
-    # Every object reachable from any root: paths and blob contents. Covers merges and content
-    # deleted later, because each commit's full tree is walked, not its diff.
-    objs = git("rev-list", "--objects", "--no-object-names", *roots).split()
-    named = git("rev-list", "--objects", *roots)
-    paths = {}
-    for line in named.splitlines():
-        sha, _, path = line.partition(" ")
-        if path:
-            paths.setdefault(sha, path)
-            for rule in check_text(path, deny):
-                out.append(f"history path {path}: {rule}")
-    kinds = git("cat-file", "--batch-check=%(objectname) %(objecttype)", inp="\n".join(objs) + "\n")
-    blobs = [ln.split()[0] for ln in kinds.splitlines() if ln.endswith(" blob")]
+        if ttype == "tag" and target:
+            pending.append(target)
+    # Every entry name of every reachable tree, checked on its own: one blob can sit under many
+    # names, and a private file name stays published in an old tree even after the file is gone.
+    commits = [s for s, k in kinds.items() if k == "commit"]
+    self_blobs = set()
+    for c in commits:
+        r = subprocess.run(["git", "rev-parse", "-q", "--verify", f"{c}:{SELF}"], capture_output=True, text=True)
+        if r.returncode == 0:
+            self_blobs.add(r.stdout.strip())
+    blob_path = {}
+    for tree in [s for s, k in kinds.items() if k == "tree"]:
+        for entry in git("ls-tree", "-z", tree).split("\0"):
+            if not entry:
+                continue
+            meta, _, name = entry.partition("\t")
+            _, etype, esha = meta.split()
+            for rule in check_text(name, deny):
+                out.append(f"history tree {tree[:7]} entry {name!r}: {rule}")
+            if etype == "blob":
+                blob_path.setdefault(esha, set()).add(name)
+    # Blob contents, each unique blob once. Covers merges and content deleted later.
+    blobs = [s for s, k in kinds.items() if k == "blob"]
     if not blobs:
         return
     raw = git("cat-file", "--batch", inp=("\n".join(blobs) + "\n").encode(), binary=True)
@@ -168,8 +194,9 @@ def scan_history(deny, out, revs, refs):
         start = nl + 1
         data = raw[start:start + int(size)]
         pos = start + int(size) + 1
-        path = paths.get(sha, "?")
-        scan_lines(f"history blob {sha[:7]} ({path})", data, deny, out, rules=(path != SELF))
+        names = blob_path.get(sha, {"?"})
+        # Public rules skip only the scanner's own source at its own path; the denylist never skips.
+        scan_lines(f"history blob {sha[:7]} ({', '.join(sorted(names))})", data, deny, out, rules=sha not in self_blobs)
 
 
 def main():

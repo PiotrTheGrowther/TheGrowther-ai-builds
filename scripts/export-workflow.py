@@ -20,7 +20,6 @@ URL_PARAM = re.compile(r"^(?:url|endpoint|baseUrl|webhookUrl)$", re.I)
 # Public API hosts whose URLs may stay as they are, if the path holds no ID-like segment.
 PUBLIC_HOSTS = {"api.notion.com", "api.openai.com", "api.anthropic.com", "openrouter.ai",
                 "generativelanguage.googleapis.com", "api.elevenlabs.io", "slack.com"}
-ID_SEGMENT = re.compile(r"[A-Za-z0-9_-]{16,}|\d{6,}")
 READ_BY_HAND = re.compile(r"jsCode|pythonCode|functionCode|prompt|systemMessage|text|messages|jsonBody|body|html|subject|query|url|endpoint|baseUrl|webhookUrl", re.I)
 
 
@@ -29,15 +28,22 @@ def placeholder(label):
 
 
 def clean_url(v):
-    """Keep a URL only if it is a known public API with no ID-like path; else a placeholder.
-    Expressions (=...) are kept and listed for reading by hand."""
-    m = re.match(r"^(=?)(https?://)([^/?#]+)(.*)$", v)
+    """Keep only the shape of a known public API URL. Path segments that are not plain lowercase
+    words (or a version like v1) become <ID>; the query string becomes <QUERY>. Any other host: <URL>.
+    {{ expressions }} are kept; URL fields are also listed for reading by hand."""
+    m = re.match(r"^(=?)(https?://)([^/?#]+)([^?#]*)(\?[^#]*)?", v)
     if not m:
         return v
-    host, rest = m.group(3).lower(), re.sub(r"\{\{.*?\}\}", "", m.group(4))
-    if host in PUBLIC_HOSTS and not ID_SEGMENT.search(rest):
-        return v
-    return m.group(1) + "<URL>"
+    eq, scheme, host, path, query = m.group(1), m.group(2), m.group(3).lower(), m.group(4), m.group(5)
+    if host not in PUBLIC_HOSTS:
+        return eq + "<URL>"
+    segs = []
+    for seg in path.split("/"):
+        if seg == "" or re.fullmatch(r"[a-z][a-z._-]*|v\d+|\{\{.*?\}\}", seg):
+            segs.append(seg)
+        else:
+            segs.append("<ID>")
+    return eq + scheme + host + "/".join(segs) + ("?<QUERY>" if query else "")
 
 
 def clean_rl(value, key):
