@@ -31,15 +31,18 @@ def clean_url(v):
     """Keep only the shape of a known public API URL. Path segments that are not plain lowercase
     words (or a version like v1) become <ID>; the query string becomes <QUERY>. Any other host: <URL>.
     {{ expressions }} are kept; URL fields are also listed for reading by hand."""
-    m = re.match(r"^(=?)(https?://)([^/?#]+)([^?#]*)(\?[^#]*)?", v)
+    m = re.match(r"^(=?)(https?://)([^/?#{}'\"]+)([^?#]*)(\?[^#]*)?$", v)
     if not m:
-        return v
+        # Expressions that build a URL from literals ("={{ 'https://...' + $json.x }}") cannot be
+        # cleaned piece by piece: the whole value goes.
+        return ("=<URL>" if v.startswith("=") else "<URL>") if "://" in v else v
     eq, scheme, host, path, query = m.group(1), m.group(2), m.group(3).lower(), m.group(4), m.group(5)
     if host not in PUBLIC_HOSTS:
         return eq + "<URL>"
     segs = []
     for seg in path.split("/"):
-        if seg == "" or re.fullmatch(r"[a-z][a-z._-]*|v\d+|\{\{.*?\}\}", seg):
+        # {{ }} segments are kept only when they hold no string literal (no quotes).
+        if seg == "" or re.fullmatch(r"[a-z][a-z._-]*|v\d+|\{\{[^'\"`]*\}\}", seg):
             segs.append(seg)
         else:
             segs.append("<ID>")

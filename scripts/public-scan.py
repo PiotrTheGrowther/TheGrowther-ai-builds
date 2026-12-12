@@ -138,6 +138,7 @@ def scan_history(deny, out, revs, refs):
     pending += [ln.split()[1] for ln in git("for-each-ref", "--format=%(objecttype) %(objectname)").splitlines() if ln.startswith("tag ")]
     pending += [r for r in revs if git("cat-file", "-t", r).strip() == "tag"]
     seen_tags = set()
+    tree_targets = [r for r in revs if git("cat-file", "-t", r).strip() == "tree"]
     while pending:
         t = pending.pop()
         if t in seen_tags:
@@ -163,25 +164,32 @@ def scan_history(deny, out, revs, refs):
                 out.append(f"tag {t[:7]} message: {rule}")
         if ttype == "tag" and target:
             pending.append(target)
-    # Every entry name of every reachable tree, checked on its own: one blob can sit under many
-    # names, and a private file name stays published in an old tree even after the file is gone.
+        elif ttype == "tree" and target:
+            tree_targets.append(target)
+    # Every full path in every reachable commit tree (and trees that tags point at), each checked
+    # once with its whole path: one blob can sit under many names, path rules need the directories,
+    # and a private path stays published in an old tree even after the file is gone.
     commits = [s for s, k in kinds.items() if k == "commit"]
+    roots_tree = commits + tree_targets
     self_blobs = set()
-    for c in commits:
-        r = subprocess.run(["git", "rev-parse", "-q", "--verify", f"{c}:{SELF}"], capture_output=True, text=True)
+    blob_path = {}
+    seen_paths = set()
+    for root in roots_tree:
+        r = subprocess.run(["git", "rev-parse", "-q", "--verify", f"{root}:{SELF}"], capture_output=True, text=True)
         if r.returncode == 0:
             self_blobs.add(r.stdout.strip())
-    blob_path = {}
-    for tree in [s for s, k in kinds.items() if k == "tree"]:
-        for entry in git("ls-tree", "-z", tree).split("\0"):
+        for entry in git("ls-tree", "-r", "-t", "-z", "--full-tree", root).split("\0"):
             if not entry:
                 continue
-            meta, _, name = entry.partition("\t")
+            meta, _, path = entry.partition("\t")
             _, etype, esha = meta.split()
-            for rule in check_text(name, deny):
-                out.append(f"history tree {tree[:7]} entry {name!r}: {rule}")
             if etype == "blob":
-                blob_path.setdefault(esha, set()).add(name)
+                blob_path.setdefault(esha, set()).add(path)
+            if path in seen_paths:
+                continue
+            seen_paths.add(path)
+            for rule in check_text(path, deny):
+                out.append(f"history path {path!r}: {rule}")
     # Blob contents, each unique blob once. Covers merges and content deleted later.
     blobs = [s for s, k in kinds.items() if k == "blob"]
     if not blobs:

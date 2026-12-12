@@ -76,5 +76,16 @@ blocked "nested annotated tag" push outer
 fresh; echo "contact $MAIL" > public-scan.py; git add public-scan.py; git commit -qm f
 blocked "scanner exemption only at its own path" push main
 
+fresh; cat > in3.json <<J
+{"name":"w","nodes":[{"name":"Expr","type":"n8n-nodes-base.httpRequest","typeVersion":4,"position":[0,0],
+"parameters":{"url":"={{ 'https://slack.com/api/conversations.history?channel=${CHAN}&latest=' + \$json.ts }}"}},
+{"name":"Seg","type":"n8n-nodes-base.httpRequest","typeVersion":4,"position":[0,0],
+"parameters":{"url":"=https://api.notion.com/v1/pages/{{ '${CHAN}' }}"}}],"connections":{}}
+J
+python3 scripts/export-workflow.py in3.json out3.json >/dev/null 2>&1
+blocked "resource ID inside a URL expression" grep -q "${CHAN}" out3.json
+fresh; HP="Us""ers"; mkdir -p "archive/$HP/someone"; echo note > "archive/$HP/someone/n.md"; git add -A; git commit -qm a; git rm -rq archive; git commit -qm rm
+blocked "home path in an old tree" push main
+
 echo "gate tests: $pass passed, $failn failed"
 [[ $failn == 0 ]]
