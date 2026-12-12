@@ -17,8 +17,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # On a PR, check the PR head itself. The default is GitHub's synthetic test-merge commit,
+      # which GitHub writes with the PR author's account e-mail: it would fail the e-mail rule
+      # and is not what gets merged (merges are rebase-only, see docs/process.md).
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
 

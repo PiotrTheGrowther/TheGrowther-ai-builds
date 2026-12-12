@@ -84,8 +84,22 @@ fresh; cat > in3.json <<J
 J
 python3 scripts/export-workflow.py in3.json out3.json >/dev/null 2>&1
 blocked "resource ID inside a URL expression" grep -q "${CHAN}" out3.json
+cat > in4.json <<J
+{"name":"w","nodes":[{"name":"Dyn","type":"n8n-nodes-base.httpRequest","typeVersion":4,"position":[0,0],
+"parameters":{"url":"={{ \$json.baseUrl + '/api/conversations.history?channel=${CHAN}' }}"}},
+{"name":"Ref","type":"n8n-nodes-base.httpRequest","typeVersion":4,"position":[0,0],
+"parameters":{"url":"={{ \$json.url }}"}}],"connections":{}}
+J
+python3 scripts/export-workflow.py in4.json out4.json >/dev/null 2>&1
+blocked "resource ID in a dynamic-base URL expression" grep -q "${CHAN}" out4.json
+allowed "pure reference expression kept" grep -q '"={{ \$json.url }}"' out4.json
 fresh; HP="Us""ers"; mkdir -p "archive/$HP/someone"; echo note > "archive/$HP/someone/n.md"; git add -A; git commit -qm a; git rm -rq archive; git commit -qm rm
 blocked "home path in an old tree" push main
+
+fresh; git commit -q --allow-empty -m "Revert: this reverts commit $(git rev-parse HEAD)"
+allowed "commit SHA in a message" push main
+fresh; git -c user.email="$PMAIL" commit -q --allow-empty -m "Merge abc into def" 2>/dev/null
+blocked "merge commit with an account e-mail" push main
 
 echo "gate tests: $pass passed, $failn failed"
 [[ $failn == 0 ]]
