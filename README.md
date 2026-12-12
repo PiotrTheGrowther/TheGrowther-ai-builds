@@ -8,6 +8,7 @@ I'm Piotr Wojciechowski: 15+ years in AdTech, programmatic and performance marke
 
 | Case | What it is | Type |
 |---|---|---|
+| [Second Brain Builder](second-brain-builder/) | A method for building a custom second brain on Claude Code or Codex: pre-interview, AI-run interview, build sessions | illustrative |
 
 ## How this repo is built
 
