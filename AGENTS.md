@@ -29,7 +29,7 @@ A public portfolio of systems Piotr Wojciechowski built with AI agents (Claude C
 3. PDFs and images are opened and checked by hand before the first push.
 4. Every change goes through a branch and a PR. Nothing is pushed to `main` directly.
 5. Never bypass the pre-push hook (`--no-verify`). If `check.sh` fails, fix the cause.
-6. Only Piotr merges.
+6. Only Piotr merges, by pushing the reviewed PR head to `main` (`docs/process.md`). Never the GitHub Merge button.
 7. Every case states its type in its `AGENTS.md`: `illustrative` (shows how it works, does not run as-is) or `importable` (runs after the listed setup).
 8. English. No em dashes; use "-".
 

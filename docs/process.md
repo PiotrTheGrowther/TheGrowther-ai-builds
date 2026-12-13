@@ -7,7 +7,7 @@ One page. The rules agents follow are in [AGENTS.md](../AGENTS.md); this is the 
 ```
 worktree + branch -> scripts/check.sh -> push (pre-push gate) -> draft PR (template)
   -> CI -> Codex review on the head SHA -> fixes -> new push = new review
-  -> Piotr merges when CI is green on the reviewed head
+  -> Piotr merges by pushing the reviewed head to main (no Merge button)
 ```
 
 ## 1. Publish gate (local, before push)
@@ -36,8 +36,18 @@ Public repo = anything pushed is published: branches, PRs and CI logs included. 
 ## 4. Merge
 
 - Only Piotr merges. Before merging he checks: last Codex comment SHA = PR head SHA, CI green.
-- `main` protection: pull request required, required check `ci`, branch up to date before merge, no force push, no deletion, rules apply to admins too.
-- **Rebase and merge only.** Squash and merge commits are written by GitHub with the merger's account e-mail, which the gate blocks forever after. Same for the "Update branch" button: rebase locally and push instead.
+- **Never the GitHub Merge button.** Every GitHub merge method (rebase, squash, merge commit) writes new commits with the merger's account e-mail as committer, which the gate blocks forever after. Same for the "Update branch" button: rebase locally and push instead.
+- **Merge by push:** the reviewed PR head goes to `main` as it is, so the commits keep the noreply address. The pre-push gate runs once more, and GitHub marks the PR merged.
+
+```
+git fetch origin
+git switch main && git merge --ff-only origin/<branch>
+git push origin main
+```
+
+- `--ff-only` fails if the branch is not on top of `main`: rebase the branch, push it, wait for CI, then merge.
+- `main` protection: pull request required, required check `ci`, branch up to date before merge, no force push, no deletion, rules apply to admins too. GitHub accepts the push only when it is the head of a pull request that passed `ci`.
+- After every merge: `git log --format='%h %ce' -3 origin/main` shows only the noreply address.
 
 ## Agent cards
 
