@@ -17,6 +17,6 @@ This repo runs the same process I use for client work, in public:
 
 - Every change is a branch and a pull request, reviewed by a second AI model (Codex) before merge.
 - A local publish gate blocks any push that carries secrets, IDs or private names. CI runs the same checks again.
-- Every case folder has an agent card (`AGENTS.md`), so any coding agent can pick up the case in seconds.
+- Every case folder has an agent card (`AGENTS.md`, `CLAUDE.md`), so any coding agent can pick up the case in seconds.
 
 The flow on one page: [docs/process.md](docs/process.md).
